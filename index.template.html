@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1b30">
+<title>Flüsse — Geografie-Quiz</title>
+<style>
+  :root {
+    --ocean: #0d1b30;
+    --land: #1a2e4a;
+    --land-stroke: rgba(255,255,255,0.08);
+    --river: #4a90d9;
+    --river-hit: rgba(0,0,0,0);
+    --accent: #f5c800;
+    --accent-glow: rgba(245,200,0,0.7);
+    --error: #ff4d5e;
+    --white: #ffffff;
+    --badge-bg: rgba(13,27,48,0.82);
+    --overlay-bg: rgba(13,27,48,0.94);
+  }
+
+  * { box-sizing: border-box; }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: var(--ocean);
+    color: var(--white);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+    overscroll-behavior: none;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  body {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ===== Map ===== */
+
+  #map-wrap {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    background: var(--ocean);
+    touch-action: manipulation;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  #map {
+    width: 100%;
+    height: 100%;
+    display: block;
+    touch-action: manipulation;
+  }
+
+  #countries {
+    fill: var(--land);
+    stroke: var(--land-stroke);
+    stroke-width: 0.3;
+    stroke-linejoin: round;
+    pointer-events: none;
+  }
+
+  .river {
+    fill: none;
+    stroke: var(--river);
+    stroke-width: 1.2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+    transition: stroke 0.25s ease, stroke-width 0.25s ease;
+  }
+
+  .river-hit {
+    fill: none;
+    stroke: transparent;
+    stroke-width: 14;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+    pointer-events: none;
+    cursor: pointer;
+  }
+
+  /* Visible stroke width scales with pixel density (mobile gets fatter rivers). */
+  @media (max-width: 700px) {
+    .river { stroke-width: 1.6; }
+    .river-hit { stroke-width: 18; }
+  }
+
+  /* During a question, only the hitbox of the *active* target accepts taps
+     — but actually we want to catch ALL taps (to detect wrongs); so we make
+     every hit target clickable and just compare the name in JS. We still
+     disable hits when no round is active. */
+  body.playing .river-hit { pointer-events: stroke; }
+
+  /* Highlight target (used in easy/MC mode). */
+  .river.highlight {
+    stroke: var(--accent);
+    stroke-width: 2.2;
+    filter: drop-shadow(0 0 3px var(--accent-glow));
+  }
+  @media (max-width: 700px) {
+    .river.highlight { stroke-width: 2.8; }
+  }
+
+  /* Correct flash */
+  @keyframes river-correct {
+    0%   { stroke: var(--river); stroke-width: 1.2; filter: none; }
+    30%  { stroke: var(--accent); stroke-width: 4; filter: drop-shadow(0 0 6px var(--accent-glow)); }
+    100% { stroke: var(--accent); stroke-width: 2.6; filter: drop-shadow(0 0 3px var(--accent-glow)); }
+  }
+  .river.correct {
+    animation: river-correct 0.6s ease-out forwards;
+  }
+
+  /* Wrong-target: river briefly pulses red then fades */
+  @keyframes river-wrong-target {
+    0%   { stroke: var(--river); stroke-width: 1.2; }
+    30%  { stroke: var(--error); stroke-width: 4; }
+    100% { stroke: var(--river); stroke-width: 1.2; }
+  }
+  .river.wrong-pulse {
+    animation: river-wrong-target 0.5s ease-out;
+  }
+
+  /* Red wrong pulse (SVG circle placed at tap point). */
+  @keyframes pulse-wrong {
+    0%   { r: 4; opacity: 0.9; stroke-width: 2; }
+    100% { r: 40; opacity: 0; stroke-width: 0.5; }
+  }
+  .wrong-pulse-fx {
+    fill: none;
+    stroke: var(--error);
+    stroke-width: 2;
+    animation: pulse-wrong 0.9s ease-out forwards;
+    pointer-events: none;
+  }
+
+  /* ===== Top overlays ===== */
+
+  .chrome {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    user-select: none;
+  }
+
+  .overlay-top {
+    position: absolute;
+    top: max(14px, env(safe-area-inset-top));
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    min-height: 38px;
+    background: var(--badge-bg);
+    color: var(--white);
+    font-size: 14px;
+    font-weight: 500;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.06);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  }
+
+  .overlay-top-left { left: 14px; }
+  .overlay-top-right { right: 14px; }
+
+  .overlay-top .label {
+    opacity: 0.75;
+    font-size: 12px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+  }
+
+  .overlay-top .value {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ===== Bottom prompt / MC buttons ===== */
+
+  .overlay-bottom {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    padding: 12px 16px calc(14px + env(safe-area-inset-bottom));
+    pointer-events: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .prompt-badge {
+    pointer-events: auto;
+    background: var(--badge-bg);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 18px;
+    padding: 14px 22px;
+    min-height: 58px;
+    min-width: 220px;
+    max-width: 92vw;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    box-shadow: 0 4px 16px rgba(0,0,0,0.4);
+    text-align: center;
+  }
+
+  .prompt-badge .hint {
+    font-size: 12px;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    opacity: 0.7;
+  }
+
+  .prompt-badge .river-name {
+    font-size: 26px;
+    font-weight: 700;
+    color: var(--accent);
+    line-height: 1.15;
+  }
+
+  .mc-grid {
+    pointer-events: auto;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    width: 100%;
+    max-width: 520px;
+  }
+
+  .mc-btn {
+    -webkit-appearance: none;
+    appearance: none;
+    min-height: 56px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    border: 1.5px solid rgba(255,255,255,0.1);
+    background: var(--badge-bg);
+    color: var(--white);
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    touch-action: manipulation;
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.35);
+  }
+  .mc-btn:active { transform: scale(0.97); }
+  .mc-btn[disabled] { cursor: default; }
+  .mc-btn.correct {
+    background: var(--accent);
+    color: #1a2e4a;
+    border-color: var(--accent);
+  }
+  .mc-btn.wrong {
+    background: var(--error);
+    color: #fff;
+    border-color: var(--error);
+  }
+
+  /* ===== Fullscreen overlays (start / result) ===== */
+
+  .fullscreen {
+    position: fixed;
+    inset: 0;
+    background: var(--overlay-bg);
+    backdrop-filter: blur(4px);
+    -webkit-backdrop-filter: blur(4px);
+    z-index: 10;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: calc(24px + env(safe-area-inset-top)) 22px calc(24px + env(safe-area-inset-bottom));
+    text-align: center;
+  }
+  .fullscreen.show { display: flex; }
+
+  .fullscreen h1 {
+    margin: 0 0 6px;
+    font-size: 42px;
+    letter-spacing: 0.02em;
+    color: var(--white);
+  }
+  .fullscreen h1 .accent { color: var(--accent); }
+
+  .fullscreen .sub {
+    margin: 0 0 28px;
+    opacity: 0.72;
+    font-size: 15px;
+    max-width: 320px;
+    line-height: 1.45;
+  }
+
+  .diff-grid {
+    width: 100%;
+    max-width: 420px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  .diff-btn {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    min-height: 64px;
+    padding: 12px 18px;
+    border-radius: 16px;
+    border: 1.5px solid rgba(255,255,255,0.12);
+    background: rgba(26,46,74,0.75);
+    color: var(--white);
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+    touch-action: manipulation;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    transition: transform 0.08s ease, background 0.15s ease, border-color 0.15s ease;
+  }
+  .diff-btn:active { transform: scale(0.98); }
+  .diff-btn .diff-hint {
+    font-size: 13px;
+    font-weight: 400;
+    opacity: 0.72;
+    letter-spacing: 0.01em;
+  }
+  .diff-btn.primary {
+    background: var(--accent);
+    color: #1a2e4a;
+    border-color: var(--accent);
+  }
+  .diff-btn.primary .diff-hint { color: #1a2e4a; opacity: 0.82; }
+
+  /* Result screen */
+  .result-score {
+    font-size: 68px;
+    font-weight: 800;
+    line-height: 1;
+    color: var(--accent);
+    margin: 6px 0 0;
+  }
+  .result-score .of {
+    font-size: 26px;
+    color: var(--white);
+    opacity: 0.6;
+    font-weight: 600;
+  }
+  .result-msg {
+    margin: 14px 0 30px;
+    font-size: 17px;
+    max-width: 320px;
+    line-height: 1.4;
+  }
+
+  /* Hidden during initial state */
+  body:not(.playing) .overlay-top,
+  body:not(.playing) .overlay-bottom {
+    display: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="map-wrap">
+  <svg id="map" viewBox="0 0 1000 500" preserveAspectRatio="xMidYMid meet"
+       xmlns="http://www.w3.org/2000/svg">
+    <rect x="0" y="0" width="1000" height="500" fill="var(--ocean)" />
+    <path id="countries" d="__COUNTRIES_PATH__" />
+    <g id="rivers-visible"></g>
+    <g id="rivers-hitbox"></g>
+    <g id="fx"></g>
+  </svg>
+</div>
+
+<div class="chrome">
+  <div class="overlay-top overlay-top-left">
+    <span class="label">Runde</span>
+    <span class="value"><span id="round-num">1</span>/<span id="round-total">10</span></span>
+  </div>
+  <div class="overlay-top overlay-top-right">
+    <span class="label">Punkte</span>
+    <span class="value" id="score">0</span>
+  </div>
+
+  <div class="overlay-bottom" id="overlay-bottom">
+    <div class="prompt-badge" id="prompt-badge">
+      <div class="hint" id="prompt-hint">Finde den Fluss</div>
+      <div class="river-name" id="prompt-name">—</div>
+    </div>
+    <div class="mc-grid" id="mc-grid" style="display:none"></div>
+  </div>
+</div>
+
+<!-- Start screen -->
+<div class="fullscreen show" id="screen-start">
+  <h1>Flüsse<span class="accent">.</span></h1>
+  <p class="sub">Kennst du die Flüsse der Welt? Tippe unten auf deine Schwierigkeit.</p>
+  <div class="diff-grid">
+    <button class="diff-btn primary" data-diff="easy">
+      Leicht
+      <span class="diff-hint">20 bekannte Flüsse &middot; mit Auswahl</span>
+    </button>
+    <button class="diff-btn" data-diff="medium">
+      Mittel
+      <span class="diff-hint">50 Flüsse &middot; auf der Karte tippen</span>
+    </button>
+    <button class="diff-btn" data-diff="hard">
+      Schwer
+      <span class="diff-hint">100 Flüsse &middot; auf der Karte tippen</span>
+    </button>
+  </div>
+</div>
+
+<!-- Result screen -->
+<div class="fullscreen" id="screen-result">
+  <h1 id="result-title">Fertig<span class="accent">!</span></h1>
+  <div class="result-score"><span id="result-score">0</span><span class="of">/10</span></div>
+  <p class="result-msg" id="result-msg"></p>
+  <div class="diff-grid">
+    <button class="diff-btn primary" id="btn-again">Nochmal spielen</button>
+    <button class="diff-btn" id="btn-change-diff">Schwierigkeit ändern</button>
+  </div>
+</div>
+
+<script id="rivers-data" type="application/json">__RIVERS_JSON__</script>
+
+<script>
+(() => {
+  "use strict";
+
+  // --- Data ---
+  const RIVERS = JSON.parse(document.getElementById("rivers-data").textContent);
+  // Each river: { n: "Nil", d: "M..L..M..L..", r: scalerank }
+  // Sort by scalerank asc (pool slices): easy=20, medium=50, hard=100.
+  RIVERS.sort((a, b) => a.r - b.r);
+
+  const POOLS = {
+    easy:   RIVERS.slice(0, 20),
+    medium: RIVERS.slice(0, 50),
+    hard:   RIVERS.slice(0, 100),
+  };
+  const ROUND_COUNT = 10;
+
+  // --- DOM refs ---
+  const svg = document.getElementById("map");
+  const visibleG = document.getElementById("rivers-visible");
+  const hitG = document.getElementById("rivers-hitbox");
+  const fxG = document.getElementById("fx");
+  const roundNumEl = document.getElementById("round-num");
+  const roundTotalEl = document.getElementById("round-total");
+  const scoreEl = document.getElementById("score");
+  const promptBadge = document.getElementById("prompt-badge");
+  const promptHint = document.getElementById("prompt-hint");
+  const promptName = document.getElementById("prompt-name");
+  const mcGrid = document.getElementById("mc-grid");
+  const screenStart = document.getElementById("screen-start");
+  const screenResult = document.getElementById("screen-result");
+  const resultScore = document.getElementById("result-score");
+  const resultMsg = document.getElementById("result-msg");
+  const btnAgain = document.getElementById("btn-again");
+  const btnChangeDiff = document.getElementById("btn-change-diff");
+
+  roundTotalEl.textContent = ROUND_COUNT;
+
+  // --- Build SVG rivers ---
+  const riverNodes = new Map(); // name -> { visible, hit }
+
+  for (const r of RIVERS) {
+    const visible = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    visible.setAttribute("class", "river");
+    visible.setAttribute("d", r.d);
+    visible.dataset.name = r.n;
+    visibleG.appendChild(visible);
+
+    const hit = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    hit.setAttribute("class", "river-hit");
+    hit.setAttribute("d", r.d);
+    hit.dataset.name = r.n;
+    hitG.appendChild(hit);
+
+    riverNodes.set(r.n, { visible, hit });
+  }
+
+  // --- Game state ---
+  let state = null;  // null = not playing
+
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+
+  function startGame(difficulty) {
+    const pool = POOLS[difficulty];
+    state = {
+      difficulty,
+      pool,
+      queue: shuffle(pool).slice(0, ROUND_COUNT),
+      round: 0,
+      score: 0,
+      mode: difficulty === "easy" ? "mc" : "tap",
+      locked: false,
+      target: null,
+    };
+    document.body.classList.add("playing");
+    screenStart.classList.remove("show");
+    screenResult.classList.remove("show");
+    scoreEl.textContent = "0";
+    nextRound();
+  }
+
+  function clearHighlights() {
+    for (const { visible } of riverNodes.values()) {
+      visible.classList.remove("highlight", "correct", "wrong-pulse");
+    }
+  }
+
+  function clearFx() {
+    while (fxG.firstChild) fxG.removeChild(fxG.firstChild);
+  }
+
+  function nextRound() {
+    if (state.round >= ROUND_COUNT) {
+      finishGame();
+      return;
+    }
+    clearHighlights();
+    clearFx();
+    mcGrid.innerHTML = "";
+    mcGrid.style.display = "none";
+    promptBadge.style.display = "flex";
+
+    state.round += 1;
+    state.locked = false;
+    state.target = state.queue[state.round - 1];
+    roundNumEl.textContent = state.round;
+
+    if (state.mode === "mc") {
+      // Highlight target on map, show 4 buttons (1 correct + 3 distractors from same pool).
+      promptHint.textContent = "Welcher Fluss leuchtet?";
+      promptName.textContent = "—";
+      promptName.style.display = "none";
+      promptHint.style.fontSize = "13px";
+
+      const node = riverNodes.get(state.target.n);
+      if (node) node.visible.classList.add("highlight");
+
+      const distractors = shuffle(state.pool.filter(r => r.n !== state.target.n)).slice(0, 3);
+      const opts = shuffle([state.target, ...distractors]);
+      for (const opt of opts) {
+        const btn = document.createElement("button");
+        btn.className = "mc-btn";
+        btn.textContent = opt.n;
+        btn.dataset.name = opt.n;
+        btn.addEventListener("click", () => onMcAnswer(btn, opt));
+        mcGrid.appendChild(btn);
+      }
+      mcGrid.style.display = "grid";
+    } else {
+      // Tap on map
+      promptName.style.display = "";
+      promptHint.style.fontSize = "";
+      promptHint.textContent = "Tippe auf";
+      promptName.textContent = state.target.n;
+    }
+  }
+
+  function onMcAnswer(btn, opt) {
+    if (!state || state.locked) return;
+    state.locked = true;
+    const correct = opt.n === state.target.n;
+
+    // disable all buttons
+    [...mcGrid.children].forEach(b => b.disabled = true);
+
+    if (correct) {
+      btn.classList.add("correct");
+      markCorrect();
+      setTimeout(nextRound, 1000);
+    } else {
+      btn.classList.add("wrong");
+      // Highlight the correct button
+      const correctBtn = [...mcGrid.children].find(b => b.dataset.name === state.target.n);
+      if (correctBtn) correctBtn.classList.add("correct");
+      markWrongRiver();
+      setTimeout(nextRound, 1500);
+    }
+  }
+
+  function markCorrect() {
+    const node = riverNodes.get(state.target.n);
+    if (node) {
+      node.visible.classList.remove("highlight", "wrong-pulse");
+      // force reflow so animation replays even if class was just removed
+      void node.visible.getBoundingClientRect();
+      node.visible.classList.add("correct");
+    }
+    state.score += 1;
+    scoreEl.textContent = state.score;
+  }
+
+  function markWrongRiver() {
+    // Reveal the correct river in gold (same visual as correct).
+    const node = riverNodes.get(state.target.n);
+    if (node) {
+      node.visible.classList.remove("highlight", "wrong-pulse");
+      void node.visible.getBoundingClientRect();
+      node.visible.classList.add("correct");
+    }
+  }
+
+  function showWrongPulseAt(clientX, clientY) {
+    // Convert client coords to SVG user-space coords.
+    const pt = svg.createSVGPoint();
+    pt.x = clientX; pt.y = clientY;
+    const ctm = svg.getScreenCTM();
+    if (!ctm) return;
+    const p = pt.matrixTransform(ctm.inverse());
+    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", p.x.toFixed(2));
+    circle.setAttribute("cy", p.y.toFixed(2));
+    circle.setAttribute("r", "4");
+    circle.setAttribute("class", "wrong-pulse-fx");
+    fxG.appendChild(circle);
+    // Remove once animation ends
+    setTimeout(() => circle.remove(), 1000);
+  }
+
+  // --- Map tap handling (tap mode only) ---
+
+  svg.addEventListener("click", (ev) => {
+    if (!state || state.mode !== "tap" || state.locked) return;
+    state.locked = true;
+
+    const tappedRiver = ev.target && ev.target.classList && ev.target.classList.contains("river-hit")
+      ? ev.target.dataset.name
+      : null;
+
+    if (tappedRiver === state.target.n) {
+      markCorrect();
+      setTimeout(nextRound, 1000);
+    } else {
+      // Show red pulse at tap location
+      showWrongPulseAt(ev.clientX, ev.clientY);
+      // If player tapped a different river, also pulse that wrong river.
+      if (tappedRiver) {
+        const wrongNode = riverNodes.get(tappedRiver);
+        if (wrongNode) {
+          void wrongNode.visible.getBoundingClientRect();
+          wrongNode.visible.classList.add("wrong-pulse");
+        }
+      }
+      markWrongRiver();
+      setTimeout(nextRound, 1500);
+    }
+  });
+
+  // --- End of game ---
+
+  function finishGame() {
+    document.body.classList.remove("playing");
+    resultScore.textContent = state.score;
+    resultMsg.textContent = resultMessage(state.score);
+    screenResult.classList.add("show");
+    clearHighlights();
+    clearFx();
+  }
+
+  function resultMessage(score) {
+    if (score === 10) return "Perfekt! Du kennst die Flüsse der Welt wie deine Hosentasche.";
+    if (score >= 8) return "Stark! Fast alles richtig.";
+    if (score >= 6) return "Solide Runde. Da geht noch was!";
+    if (score >= 3) return "Ein guter Anfang — noch eine Runde?";
+    return "Keine Sorge, Übung macht den Meister.";
+  }
+
+  // --- Start-screen button wiring ---
+
+  document.querySelectorAll(".diff-btn[data-diff]").forEach(btn => {
+    btn.addEventListener("click", () => startGame(btn.dataset.diff));
+  });
+
+  btnAgain.addEventListener("click", () => {
+    if (state) startGame(state.difficulty);
+  });
+  btnChangeDiff.addEventListener("click", () => {
+    document.body.classList.remove("playing");
+    screenResult.classList.remove("show");
+    screenStart.classList.add("show");
+    clearHighlights();
+    clearFx();
+  });
+
+  // Prevent context menu on long-press of rivers (mobile).
+  svg.addEventListener("contextmenu", e => e.preventDefault());
+})();
+</script>
+
+</body>
+</html>
